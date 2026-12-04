@@ -8,15 +8,18 @@ Why the split:
   * Fingerprints only make sense for the embedder that produced them, so the
     embedder is versioned (EMBEDDER_VERSION) and stays frozen. Retraining only
     touches the head, which takes seconds on a CPU.
-  * If you ever change the embedder, bump EMBEDDER_VERSION. Old feedback is then
-    ignored by retraining (see src/retrain.py) instead of silently breaking it.
+  * Every CNN training run produces a new embedder version (stored in the
+    checkpoint). Feedback from another version is ignored by retraining (see
+    src/retrain.py) instead of silently breaking it, so train the CNN once
+    before launch and afterwards only retrain the head.
 """
 import torch
 import torch.nn as nn
 
 CLASSES = ["hungry", "tired", "pain", "burp"]
 EMBED_DIM = 256
-EMBEDDER_VERSION = "baseline-cnn-v1"
+EMBEDDER_VERSION = "baseline-cnn-untrained"  # real versions come from checkpoints
+N_MELS = 64  # must match src.features.N_MELS
 
 
 def conv_block(c_in, c_out):
@@ -35,8 +38,12 @@ class BaselineCNN(nn.Module):
     used as the embedder; `embed()` returns the 256-d fingerprint.
     """
 
-    def __init__(self, n_classes=len(CLASSES), dropout=0.3):
+    def __init__(self, n_classes=len(CLASSES), n_mels=N_MELS, dropout=0.3):
         super().__init__()
+        # Per-mel-band normalisation stats from the training set. Kept inside the
+        # model so the API, the embedder and ONNX export all apply them identically.
+        self.register_buffer("norm_mean", torch.zeros(1, 1, n_mels, 1))
+        self.register_buffer("norm_std", torch.ones(1, 1, n_mels, 1))
         self.features = nn.Sequential(
             conv_block(1, 32), conv_block(32, 64),
             conv_block(64, 128), conv_block(128, EMBED_DIM),
@@ -44,8 +51,14 @@ class BaselineCNN(nn.Module):
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(EMBED_DIM, n_classes))
 
+    def set_normalization(self, mean, std):
+        """mean, std: per-mel-band arrays of length n_mels."""
+        self.norm_mean.copy_(torch.as_tensor(mean, dtype=torch.float32).view_as(self.norm_mean))
+        self.norm_std.copy_(torch.as_tensor(std, dtype=torch.float32).clamp_min(1e-3).view_as(self.norm_std))
+
     def embed(self, x):
-        """(batch, 1, n_mels, frames) -> (batch, EMBED_DIM)."""
+        """(batch, 1, n_mels, frames) raw log-mel -> (batch, EMBED_DIM)."""
+        x = (x - self.norm_mean) / self.norm_std
         return self.pool(self.features(x)).flatten(1)
 
     def forward(self, x):
@@ -55,13 +68,12 @@ class BaselineCNN(nn.Module):
 class Embedder:
     """Frozen trunk used at inference and for building training fingerprints."""
 
-    version = EMBEDDER_VERSION
-
     def __init__(self, checkpoint_path, device="cpu"):
         self.device = device
         self.model = BaselineCNN()
-        state = torch.load(checkpoint_path, map_location=device)
-        self.model.load_state_dict(state.get("model", state))
+        ckpt = torch.load(checkpoint_path, map_location=device)
+        self.model.load_state_dict(ckpt["model"])
+        self.version = ckpt["embedder_version"]
         self.model.eval().to(device)
         for p in self.model.parameters():
             p.requires_grad_(False)

@@ -117,6 +117,19 @@ def class_weights(labels, classes=CLASSES):
     return w / w[w > 0].mean()
 
 
+def window_sample_weights(labels, clip_ids):
+    """Sampling weight per window so that each class, each clip within a class,
+    and each window within a clip get equal shares. Sums to the number of classes present."""
+    labels, clip_ids = np.asarray(labels), np.asarray(clip_ids)
+    windows_per_clip = pd.Series(clip_ids).value_counts()
+    clip_label = pd.Series(labels, index=clip_ids).groupby(level=0).first()
+    clips_per_class = clip_label.value_counts()
+    return np.array([
+        1.0 / (clips_per_class[lbl] * windows_per_clip[cid])
+        for lbl, cid in zip(labels, clip_ids)
+    ])
+
+
 def summarize(df):
     print(f"{len(df)} clips from {df['app_id'].nunique()} app installs\n")
     print("Clips per class and fold:")

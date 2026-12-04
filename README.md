@@ -70,6 +70,19 @@ train_df, val_df = load_fold("data/splits.csv", val_fold=1)
 train_ds = CryWindowDataset(train_df)   # caches spectrograms in data/processed/mels
 ```
 
+## Training the CNN
+
+```bash
+python -m src.train --cv        # 4-fold cross-validation: how good is this setup? (saves nothing)
+python -m src.train             # trains on the dev folds, early-stops on fold 1, saves models/cnn.pt
+python -m src.evaluate          # scores models/cnn.pt on the held-out test fold
+```
+
+- Balanced sampling (each class gets an equal share of every batch), SpecAugment, label smoothing, early stopping on clip-level macro-F1.
+- The first run computes all spectrograms and caches them in `data/processed/mels`; later runs are fast.
+- Runs on CPU in minutes; uses a GPU automatically if PyTorch sees one.
+- **Train the CNN once before launch.** Each run creates a new embedder version, and feedback collected with an older version isn't used for it. After launch, improve the model with `python -m src.retrain run` instead.
+
 ESC-50 / AudioSet baby-cry clips will be added later for the cry vs. not-a-cry stage.
 
 ## Feedback loop (how the model improves)
@@ -97,7 +110,7 @@ Quality rules (`src/feedback_db.py`):
 ### Getting the first model live
 
 ```bash
-python -m src.train                                      # (next step) trains models/cnn.pt
+python -m src.train                                      # trains models/cnn.pt
 python -m src.retrain embed-corpus --checkpoint models/cnn.pt
 python -m src.retrain run                                # publishes the first head
 uvicorn api.main:app --reload
@@ -106,7 +119,7 @@ uvicorn api.main:app --reload
 ## Roadmap
 
 - [x] Data loading + librosa feature pipeline
-- [ ] Baseline CNN with group-aware evaluation
+- [x] Baseline CNN with group-aware evaluation
 - [ ] Pretrained audio model (PANNs / YAMNet), augmentation, class weighting, calibration
 - [ ] Cry / not-a-cry stage
 - [ ] ONNX export + FastAPI + Docker
