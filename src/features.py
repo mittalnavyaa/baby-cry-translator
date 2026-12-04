@@ -11,12 +11,17 @@ HOP_LENGTH = 128   # 16 ms hop -> ~188 frames per 3 s window
 N_MELS = 64        # 128 bands over a 4 kHz range leaves empty filters
 
 
+def prepare(y):
+    """Trim leading/trailing silence and peak-normalize a mono signal at SR."""
+    y, _ = librosa.effects.trim(np.asarray(y, dtype=np.float32), top_db=30)
+    peak = np.max(np.abs(y)) if len(y) else 0.0
+    return y / peak if peak > 0 else y
+
+
 def load_audio(path, sr=SR):
     """Load mono audio, resample, trim silence, peak-normalize."""
     y, _ = librosa.load(path, sr=sr, mono=True)
-    y, _ = librosa.effects.trim(y, top_db=30)
-    peak = np.max(np.abs(y)) if len(y) else 0.0
-    return y / peak if peak > 0 else y
+    return prepare(y)
 
 
 def segment(y, sr=SR, win_s=WIN_S, overlap=0.5):
@@ -35,7 +40,11 @@ def log_mel(seg, sr=SR):
     return librosa.power_to_db(m, ref=np.max).astype(np.float32)
 
 
-def audio_to_mels(path):
-    """Return array of shape (n_windows, N_MELS, frames)."""
-    y = load_audio(path)
+def signal_to_mels(y):
+    """Prepared signal at SR -> array of shape (n_windows, N_MELS, frames)."""
     return np.stack([log_mel(s) for s in segment(y)])
+
+
+def audio_to_mels(path):
+    """Audio file -> array of shape (n_windows, N_MELS, frames)."""
+    return signal_to_mels(load_audio(path))

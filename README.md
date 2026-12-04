@@ -8,17 +8,17 @@ Audio is converted to log-mel spectrograms with `librosa` and classified by a CN
 
 ## How it works
 
-1. **Preprocess**: mono, 16 kHz, trim silence, split into 3 s windows
-2. **Features**: 128-band log-mel spectrogram per window
-3. **Stage A**: cry vs. not-a-cry
-4. **Stage B**: cry reason classifier (hungry / tired / pain / burp)
-5. **Aggregate**: average probabilities across windows; low confidence returns `uncertain`
+1. **Preprocess**: mono, 8 kHz, trim silence, split into 3 s windows
+2. **Features**: 64-band log-mel spectrogram per window
+3. **Fingerprint**: a frozen CNN (the *embedder*) turns the windows into one 256-number fingerprint per clip
+4. **Classify**: a small *head* turns the fingerprint into probabilities for hungry / tired / pain / burp; low confidence returns `uncertain`
+5. **Learn from parents**: opted-in parents say what settled the baby, and that answer plus the fingerprint (never the audio) becomes new training data
 
 ## Project structure
 
 ```
 src/        features, augmentation, dataset, models, training, evaluation, export
-api/        FastAPI inference service (ONNX Runtime)
+api/        FastAPI service: /predict, /feedback, /me, /stats
 web/        browser frontend (record → predict)
 data/       raw/ and processed/ audio (not committed)
 notebooks/  exploration and error analysis
@@ -72,6 +72,37 @@ train_ds = CryWindowDataset(train_df)   # caches spectrograms in data/processed/
 
 ESC-50 / AudioSet baby-cry clips will be added later for the cry vs. not-a-cry stage.
 
+## Feedback loop (how the model improves)
+
+No recordings are stored, ever. The raw audio exists only in memory while it's turned into a fingerprint.
+
+1. `POST /predict` returns probabilities. If the parent opted in (`improve=true`, with the app's random `X-Client-Id` header), the server also saves the clip's **fingerprint** and returns a `prediction_id`.
+2. About 25 minutes later the app asks **"What settled your baby?"** (Feeding / Sleep / Burping / They seemed in pain / Not sure) and sends it to `POST /feedback`.
+3. `python -m src.retrain run` (e.g. weekly) retrains the head on the corpus plus feedback and **publishes it only if it does at least as well on the fixed test set** (macro-F1 and pain recall). The running API picks up a newly published model automatically.
+
+Quality rules (`src/feedback_db.py`):
+
+| Rule | Why |
+|---|---|
+| "Not sure" answers aren't used | No label, no training |
+| Answers after 1 h count half; after 24 h are rejected | Memory fades |
+| Max 20 answers per client | One family can't dominate |
+| A client who always gives the same answer counts half | Likely tapping without thinking |
+| Only explicit answers are labels, never the model's own guesses | Stops the model reinforcing its mistakes |
+| Only feedback for the current embedder version is used | Fingerprints from another embedder don't fit |
+| `DELETE /me` erases everything for a client | Parents stay in control |
+
+`GET /stats` reports how often predictions match parents' answers: the real-world accuracy.
+
+### Getting the first model live
+
+```bash
+python -m src.train                                      # (next step) trains models/cnn.pt
+python -m src.retrain embed-corpus --checkpoint models/cnn.pt
+python -m src.retrain run                                # publishes the first head
+uvicorn api.main:app --reload
+```
+
 ## Roadmap
 
 - [x] Data loading + librosa feature pipeline
@@ -80,4 +111,5 @@ ESC-50 / AudioSet baby-cry clips will be added later for the cry vs. not-a-cry s
 - [ ] Cry / not-a-cry stage
 - [ ] ONNX export + FastAPI + Docker
 - [ ] Web frontend + public beta
-- [ ] Privacy policy, disclaimers, feedback loop
+- [x] Feedback loop: fingerprint store, /feedback, gated retraining
+- [ ] Privacy policy and in-app consent text

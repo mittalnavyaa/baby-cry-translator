@@ -13,3 +13,5 @@ pydub
 slowapi
 matplotlib
 pytest
+joblib
+httpx

@@ -1,4 +1,7 @@
 import numpy as np
+import pytest
+
+pytest.importorskip("librosa")
 
 from src.features import SR, N_MELS, segment, log_mel
 
