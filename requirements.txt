@@ -1,0 +1,15 @@
+librosa>=0.10
+numpy
+pandas
+scikit-learn
+torch
+torchaudio
+onnx
+onnxruntime
+fastapi
+uvicorn[standard]
+python-multipart
+pydub
+slowapi
+matplotlib
+pytest
