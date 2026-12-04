@@ -37,14 +37,44 @@ ffmpeg is needed to decode browser recordings (webm/opus).
 
 ## Data
 
-- [Donate-a-Cry corpus](https://github.com/gveres/donateacry-corpus): hungry, tired, belly pain, burping, discomfort
-- ESC-50 / AudioSet baby-cry clips for the cry vs. not-a-cry stage
+**1. Download the Donate-a-Cry corpus** (ODbL licence, 457 cleaned 8 kHz WAV clips):
 
-Split train/test **by baby/recording**, not by clip, to avoid leakage.
+```bash
+git clone https://github.com/gveres/donateacry-corpus data/raw/donateacry-corpus
+```
+
+**2. Build the splits:**
+
+```bash
+python -m src.dataset
+```
+
+This parses the tags in each filename, keeps the four model classes, and writes `data/splits.csv` with 5 folds. Fold 0 is the held-out test set. Clips from the same app install (the closest thing to a baby ID) always stay in the same fold, so the model can't score well by recognising a baby or a phone.
+
+What you get:
+
+| Class | Clips | App installs |
+|---|---|---|
+| hungry | 382 | 205 |
+| tired | 24 | 16 |
+| pain (belly pain) | 16 | 7 |
+| burp | 8 | 7 |
+
+The data is heavily imbalanced and the rare classes come from very few babies, so use the class weights from `class_weights()`, report macro-F1 rather than accuracy, and treat scores on rare classes as rough. "Discomfort" (27 clips) is left out by default.
+
+**3. Load it for training:**
+
+```python
+from src.dataset import load_fold, CryWindowDataset
+train_df, val_df = load_fold("data/splits.csv", val_fold=1)
+train_ds = CryWindowDataset(train_df)   # caches spectrograms in data/processed/mels
+```
+
+ESC-50 / AudioSet baby-cry clips will be added later for the cry vs. not-a-cry stage.
 
 ## Roadmap
 
-- [ ] Data loading + librosa feature pipeline
+- [x] Data loading + librosa feature pipeline
 - [ ] Baseline CNN with group-aware evaluation
 - [ ] Pretrained audio model (PANNs / YAMNet), augmentation, class weighting, calibration
 - [ ] Cry / not-a-cry stage

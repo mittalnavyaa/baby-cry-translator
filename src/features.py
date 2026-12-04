@@ -2,11 +2,13 @@
 import librosa
 import numpy as np
 
-SR = 16000
+# Donate-a-Cry clips are 8 kHz mono. All audio (training and live phone
+# recordings) is resampled to 8 kHz so the model always sees the same band.
+SR = 8000
 WIN_S = 3.0
-N_FFT = 1024
-HOP_LENGTH = 256
-N_MELS = 128
+N_FFT = 512        # 64 ms window at 8 kHz
+HOP_LENGTH = 128   # 16 ms hop -> ~188 frames per 3 s window
+N_MELS = 64        # 128 bands over a 4 kHz range leaves empty filters
 
 
 def load_audio(path, sr=SR):
